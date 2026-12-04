@@ -1,0 +1,517 @@
+import os
+import json
+import struct
+import zlib
+
+OUT_DIR = "litedirt_blocks"
+PNG_DIR = os.path.join(OUT_DIR, "png")
+SIZE = 32
+
+
+def clamp(v):
+    return 0 if v < 0 else (255 if v > 255 else int(v))
+
+
+def shade(c, f):
+    return (clamp(c[0] * f), clamp(c[1] * f), clamp(c[2] * f))
+
+
+def mix(c1, c2, t):
+    return (
+        clamp(c1[0] * (1 - t) + c2[0] * t),
+        clamp(c1[1] * (1 - t) + c2[1] * t),
+        clamp(c1[2] * (1 - t) + c2[2] * t),
+    )
+
+
+def h2(x, y, seed):
+    n = (x * 374761393 + y * 668265263 + seed * 1442695041) & 0xFFFFFFFF
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+    return (n ^ (n >> 16)) & 0xFFFFFFFF
+
+
+class Canvas32:
+    def __init__(self):
+        self.buf = bytearray(SIZE * (1 + SIZE * 4))
+        for y in range(SIZE):
+            self.buf[y * 129] = 0  # PNG filter type 0
+
+    def set(self, x, y, r, g, b, a=255):
+        if 0 <= x < SIZE and 0 <= y < SIZE:
+            i = y * 129 + 1 + x * 4
+            self.buf[i] = clamp(r)
+            self.buf[i + 1] = clamp(g)
+            self.buf[i + 2] = clamp(b)
+            self.buf[i + 3] = clamp(a)
+
+    def fill(self, r, g, b, a=255):
+        for y in range(SIZE):
+            for x in range(SIZE):
+                self.set(x, y, r, g, b, a)
+
+    def rect(self, x0, y0, w, h, col, a=255):
+        r, g, b = col
+        for y in range(y0, y0 + h):
+            for x in range(x0, x0 + w):
+                self.set(x, y, r, g, b, a)
+
+    def to_png_bytes(self):
+        def chunk(tag, data):
+            return (
+                struct.pack(">I", len(data))
+                + tag
+                + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+            )
+
+        ihdr = struct.pack(">IIBBBBB", SIZE, SIZE, 8, 6, 0, 0, 0)
+        idat = zlib.compress(bytes(self.buf), 6)
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", idat)
+            + chunk(b"IEND", b"")
+        )
+
+
+# 36 Curated Color Palettes (base, accent)
+PALETTES = [
+    ("Earth",       (123, 75, 42),   (66, 179, 82),   1),
+    ("Mossy",       (98, 108, 74),   (126, 217, 87),  1),
+    ("Sandstone",   (214, 182, 120), (245, 222, 165), 1),
+    ("Terracotta",  (184, 88, 58),   (235, 145, 95),  1),
+    ("Granite",     (138, 124, 122), (195, 165, 160), 1),
+    ("Slate",       (76, 86, 102),   (136, 192, 208), 1),
+    ("Marble",      (226, 224, 218), (212, 175, 55),  2),
+    ("Obsidian",    (38, 28, 52),    (155, 89, 255),  3),
+    ("Basalt",      (48, 50, 56),    (255, 110, 48),  2),
+    ("Oak",         (148, 98, 54),   (198, 148, 92),  1),
+    ("Birch",       (218, 206, 178), (82, 68, 54),    1),
+    ("Darkwood",    (82, 48, 28),    (145, 96, 58),   2),
+    ("Sakura",      (236, 145, 178), (255, 225, 238), 3),
+    ("Bamboo",      (112, 168, 68),  (212, 232, 124), 2),
+    ("Crimson",     (168, 36, 46),   (255, 92, 92),   2),
+    ("Ruby",        (196, 24, 72),   (255, 168, 200), 4),
+    ("Amber",       (214, 122, 24),  (255, 212, 82),  2),
+    ("Topaz",       (228, 182, 36),  (255, 246, 164), 3),
+    ("Emerald",     (32, 158, 86),   (128, 255, 178), 4),
+    ("Jade",        (42, 142, 124),  (138, 238, 212), 3),
+    ("Sapphire",    (38, 86, 198),   (126, 206, 255), 4),
+    ("Cobalt",      (34, 54, 128),   (86, 182, 255),  3),
+    ("Amethyst",    (132, 68, 192),  (222, 168, 255), 4),
+    ("Magenta",     (198, 42, 156),  (255, 142, 234), 3),
+    ("Gold",        (224, 174, 34),  (255, 245, 168), 4),
+    ("Silver",      (172, 182, 194), (240, 246, 255), 3),
+    ("Copper",      (184, 102, 58),  (92, 202, 168),  2),
+    ("Iron",        (116, 124, 136), (208, 216, 226), 2),
+    ("Frost",       (136, 204, 242), (236, 250, 255), 3),
+    ("Magma",       (68, 32, 28),    (255, 118, 24),  3),
+    ("Toxic",       (58, 138, 44),   (194, 255, 42),  3),
+    ("Cyber Cyan",  (22, 36, 62),    (0, 242, 255),   4),
+    ("Cyber Pink",  (42, 18, 48),    (255, 42, 168),  4),
+    ("Void",        (20, 16, 36),    (168, 84, 255),  5),
+    ("Candy",       (244, 152, 196), (146, 244, 218), 3),
+    ("Solar",       (228, 92, 28),   (255, 232, 92),  4),
+]
+
+# 30 Distinct Procedural Block Patterns
+# (pattern_id, label, category, default_hp, solid, glow)
+PATTERNS = [
+    ("soil",        "Soil",         "Terrain",     3, True,  False),
+    ("grass_top",   "Turf",         "Terrain",     3, True,  False),
+    ("brick",       "Brick",        "Building",    5, True,  False),
+    ("cobble",      "Cobble",       "Building",    5, True,  False),
+    ("tile",        "Tile",         "Building",    4, True,  False),
+    ("plank",       "Plank",        "Wood",        3, True,  False),
+    ("log",         "Log",          "Wood",        4, True,  False),
+    ("leaves",      "Leaves",       "Nature",      2, True,  False),
+    ("ore",         "Ore",          "Mineral",     6, True,  True),
+    ("crystal",     "Crystal",      "Mineral",     6, True,  True),
+    ("glass",       "Glass",        "Decor",       2, True,  False),
+    ("neon",        "Neon Frame",   "Tech",        4, True,  True),
+    ("circuit",     "Circuit",      "Tech",        5, True,  True),
+    ("checker",     "Checker",      "Floor",       3, True,  False),
+    ("pillar",      "Pillar",       "Building",    5, True,  False),
+    ("crate",       "Crate",        "Storage",     4, True,  False),
+    ("chest",       "Chest",        "Storage",     5, True,  False),
+    ("lock",        "Lock",         "Security",    8, True,  True),
+    ("door",        "Door",         "Portal",      6, False, False),
+    ("sign",        "Sign",         "Decor",       2, False, False),
+    ("lamp",        "Lamp",         "Light",       3, True,  True),
+    ("liquid",      "Fluid",        "Nature",      4, False, True),
+    ("ice",         "Ice",          "Nature",      3, True,  False),
+    ("magma_crust", "Cracked",      "Hazard",      5, True,  True),
+    ("carpet",      "Carpet",       "Decor",       2, True,  False),
+    ("shingle",     "Shingle",      "Building",    4, True,  False),
+    ("grate",       "Grate",        "Tech",        4, True,  False),
+    ("cloud",       "Cloud",        "Sky",         2, True,  False),
+    ("cosmic",      "Starblock",    "Cosmic",      6, True,  True),
+    ("gear",        "Machinery",    "Steampunk",   6, True,  False),
+]
+
+
+def draw_pattern(pat, base, acc, seed):
+    c = Canvas32()
+    dark = shade(base, 0.58)
+    mid = base
+    light = shade(base, 1.28)
+    acc_d = shade(acc, 0.65)
+    acc_l = shade(acc, 1.32)
+
+    for y in range(SIZE):
+        for x in range(SIZE):
+            hv = h2(x, y, seed)
+            r, g, b, a = mid[0], mid[1], mid[2], 255
+
+            if pat == "soil":
+                if hv % 7 == 0:
+                    r, g, b = dark
+                elif hv % 11 == 0:
+                    r, g, b = light
+                elif hv % 29 == 0:
+                    r, g, b = acc_d
+                if y < 2:
+                    r, g, b = mix((r, g, b), light, 0.25)
+
+            elif pat == "grass_top":
+                if hv % 8 == 0:
+                    r, g, b = dark
+                elif hv % 13 == 0:
+                    r, g, b = light
+                top_h = 8 + (h2(x // 2, 0, seed) % 5)
+                if y < top_h:
+                    r, g, b = acc if y >= 3 else acc_l
+                    if y == top_h - 1:
+                        r, g, b = acc_d
+
+            elif pat == "brick":
+                row = y // 8
+                off = 8 if (row % 2 == 1) else 0
+                if y % 8 == 0 or (x + off) % 16 == 0:
+                    r, g, b = dark
+                elif y % 8 == 1 or (x + off) % 16 == 1:
+                    r, g, b = light
+                elif hv % 19 == 0:
+                    r, g, b = mix(mid, acc, 0.2)
+
+            elif pat == "cobble":
+                cx, cy = (x // 8) * 8 + 4, (y // 8) * 8 + 4
+                ox = (h2(cx, cy, seed) % 3) - 1
+                oy = (h2(cy, cx, seed + 5) % 3) - 1
+                dx, dy = abs(x - (cx + ox)), abs(y - (cy + oy))
+                if dx + dy >= 6 or x == 0 or y == 0:
+                    r, g, b = dark
+                elif dx + dy <= 2:
+                    r, g, b = light
+                elif hv % 17 == 0:
+                    r, g, b = mix(mid, acc, 0.25)
+
+            elif pat == "tile":
+                lx, ly = x % 16, y % 16
+                if lx == 0 or ly == 0:
+                    r, g, b = light
+                elif lx == 15 or ly == 15:
+                    r, g, b = dark
+                elif (x // 16 + y // 16) % 2 == 0 and lx in (6, 7, 8, 9) and ly in (6, 7, 8, 9):
+                    r, g, b = mix(mid, acc, 0.45)
+
+            elif pat == "plank":
+                if y % 8 == 0:
+                    r, g, b = dark
+                elif y % 8 == 1:
+                    r, g, b = light
+                elif (x + (y // 8) * 7) % 19 == 0 and y % 8 in (3, 4):
+                    r, g, b = dark
+                elif hv % 12 == 0:
+                    r, g, b = shade(mid, 0.88)
+
+            elif pat == "log":
+                if x < 3 or x >= 29:
+                    r, g, b = dark
+                elif x in (6, 12, 19, 25):
+                    r, g, b = dark
+                elif x in (7, 13, 20, 26):
+                    r, g, b = light
+                if (y == 10 or y == 22) and hv % 3 == 0:
+                    r, g, b = dark
+
+            elif pat == "leaves":
+                if (x in (0, 31) and y in (0, 31)) or hv % 9 == 0:
+                    a = 0
+                elif hv % 4 == 0:
+                    r, g, b = acc
+                elif hv % 5 == 0:
+                    r, g, b = dark
+                elif hv % 6 == 0:
+                    r, g, b = acc_l
+
+            elif pat == "ore":
+                if hv % 9 == 0:
+                    r, g, b = dark
+                bx, by = (x // 8), (y // 8)
+                if h2(bx, by, seed) % 3 == 0:
+                    dx, dy = abs((x % 8) - 4), abs((y % 8) - 4)
+                    if dx + dy <= 2:
+                        r, g, b = acc_l if (dx + dy == 0) else acc
+
+            elif pat == "crystal":
+                d = min(x, y, 31 - x, 31 - y)
+                if d < 2:
+                    r, g, b = acc_d
+                elif d < 5:
+                    r, g, b = acc if (x + y < 32) else acc_l
+                else:
+                    r, g, b = mix(mid, acc, 0.55)
+                if 6 <= x <= 11 and 6 <= y <= 11 and abs(x - y) <= 2:
+                    r, g, b = (255, 255, 255)
+
+            elif pat == "glass":
+                if x < 2 or y < 2 or x >= 30 or y >= 30:
+                    r, g, b, a = acc_l[0], acc_l[1], acc_l[2], 235
+                elif (x + y) in (10, 11, 12) and 5 <= x <= 14:
+                    r, g, b, a = 255, 255, 255, 210
+                else:
+                    r, g, b, a = acc[0], acc[1], acc[2], 95
+
+            elif pat == "neon":
+                d = min(x, y, 31 - x, 31 - y)
+                if d in (1, 2):
+                    r, g, b = acc_l
+                elif d in (0, 3):
+                    r, g, b = acc
+                elif x in (8, 23) and y in (8, 23):
+                    r, g, b = acc_l
+                else:
+                    r, g, b = shade(mid, 0.35)
+
+            elif pat == "circuit":
+                r, g, b = shade(mid, 0.48)
+                if (x == 16 and 4 <= y <= 27) or (y == 16 and 4 <= x <= 27):
+                    r, g, b = acc
+                if (x in (8, 24) and y == 8) or (x in (8, 24) and y == 24):
+                    r, g, b = acc_l
+                if (x == 8 and 8 <= y <= 16) or (y == 24 and 8 <= x <= 16):
+                    r, g, b = acc_d
+                if x == 0 or y == 0 or x == 31 or y == 31:
+                    r, g, b = dark
+
+            elif pat == "checker":
+                cx, cy = x // 8, y // 8
+                r, g, b = acc if ((cx + cy) % 2 == 0) else mid
+                if x == 0 or y == 0:
+                    r, g, b = light
+                elif x == 31 or y == 31:
+                    r, g, b = dark
+
+            elif pat == "pillar":
+                if y < 4 or y >= 28:
+                    r, g, b = acc if y in (1, 2, 29, 30) else dark
+                else:
+                    if x in (4, 10, 16, 22, 27):
+                        r, g, b = dark
+                    elif x in (5, 11, 17, 23):
+                        r, g, b = light
+                    elif x < 2 or x >= 30:
+                        a = 0
+
+            elif pat == "crate":
+                d = min(x, y, 31 - x, 31 - y)
+                if d < 3:
+                    r, g, b = dark if d == 0 else acc
+                elif abs(x - y) <= 1 or abs((31 - x) - y) <= 1:
+                    r, g, b = acc_d
+                else:
+                    r, g, b = mid if y % 6 != 0 else dark
+
+            elif pat == "chest":
+                if y < 6 or x < 2 or x >= 30 or y >= 30:
+                    a = 0
+                elif y in (6, 7, 15, 16, 28, 29) or x in (2, 3, 28, 29):
+                    r, g, b = acc
+                elif 13 <= x <= 18 and 13 <= y <= 20:
+                    r, g, b = acc_l
+                else:
+                    r, g, b = mid
+
+            elif pat == "lock":
+                if y < 12:
+                    in_shackle = (9 <= x <= 22 and y >= 3) and not (13 <= x <= 18 and y >= 7)
+                    if in_shackle:
+                        r, g, b = acc_l if (x + y) % 2 == 0 else acc
+                    else:
+                        a = 0
+                else:
+                    if x < 4 or x >= 28 or y >= 30:
+                        a = 0
+                    elif x in (4, 27) or y in (12, 29):
+                        r, g, b = acc_d
+                    elif (14 <= x <= 17 and 17 <= y <= 21) or (15 <= x <= 16 and 21 <= y <= 26):
+                        r, g, b = dark
+                    else:
+                        r, g, b = acc if y < 16 else mid
+
+            elif pat == "door":
+                if x < 5 or x >= 27 or y < 2:
+                    a = 0
+                elif x < 7 or x >= 25 or y < 4:
+                    r, g, b = dark
+                elif 10 <= x <= 21 and 7 <= y <= 14:
+                    r, g, b = acc_l
+                elif 21 <= x <= 23 and 17 <= y <= 19:
+                    r, g, b = acc
+                else:
+                    r, g, b = mid
+
+            elif pat == "sign":
+                if 4 <= y <= 18 and 2 <= x <= 29:
+                    if x in (2, 29) or y in (4, 18):
+                        r, g, b = dark
+                    elif y in (8, 9, 13, 14) and 6 <= x <= 25:
+                        r, g, b = acc_d
+                    else:
+                        r, g, b = mid
+                elif 14 <= x <= 17 and y > 18:
+                    r, g, b = dark
+                else:
+                    a = 0
+
+            elif pat == "lamp":
+                if x in (0, 31) or y in (0, 31):
+                    r, g, b = dark
+                elif x in (1, 30) or y in (1, 30):
+                    r, g, b = acc_d
+                else:
+                    dist = abs(x - 15.5) + abs(y - 15.5)
+                    if dist < 6:
+                        r, g, b = (255, 255, 235)
+                    elif dist < 13:
+                        r, g, b = acc_l
+                    else:
+                        r, g, b = acc
+
+            elif pat == "liquid":
+                wave = int((x * 0.5 + (seed % 5)) % 4)
+                if y < 3 + (wave % 2):
+                    a = 0
+                elif y < 7:
+                    r, g, b, a = acc_l[0], acc_l[1], acc_l[2], 225
+                else:
+                    r, g, b, a = acc[0], acc[1], acc[2], 205
+                    if (x + y * 2 + seed) % 17 == 0:
+                        r, g, b = acc_l
+
+            elif pat == "ice":
+                r, g, b, a = acc[0], acc[1], acc[2], 215
+                if x == 0 or y == 0 or x == 31 or y == 31:
+                    r, g, b, a = acc_l[0], acc_l[1], acc_l[2], 245
+                elif (x + y) % 11 == 0 and 4 <= x <= 26:
+                    r, g, b, a = 255, 255, 255, 235
+
+            elif pat == "magma_crust":
+                r, g, b = dark if hv % 3 else mid
+                if abs((x * 2 - y) % 19) <= 1 or abs((x + y * 2) % 23) == 0:
+                    r, g, b = acc if hv % 2 else acc_l
+
+            elif pat == "carpet":
+                d = min(x, y, 31 - x, 31 - y)
+                if d < 2:
+                    r, g, b = acc_d
+                elif d in (3, 4):
+                    r, g, b = acc_l
+                elif abs(x - 15.5) + abs(y - 15.5) < 7:
+                    r, g, b = acc
+                elif (x + y) % 4 == 0:
+                    r, g, b = light
+
+            elif pat == "shingle":
+                row = y // 8
+                off = 4 if row % 2 else 0
+                rx = (x + off) % 8
+                ry = y % 8
+                if ry == 7 or (ry >= 5 and rx in (0, 7)):
+                    r, g, b = dark
+                elif ry == 0:
+                    r, g, b = light
+                elif hv % 15 == 0:
+                    r, g, b = acc
+
+            elif pat == "grate":
+                if x < 2 or y < 2 or x >= 30 or y >= 30:
+                    r, g, b = dark
+                elif x % 6 in (0, 1) or y % 6 in (0, 1):
+                    r, g, b = acc if (x + y) % 4 == 0 else mid
+                else:
+                    a = 0
+
+            elif pat == "cloud":
+                dx = (x - 15.5) / 14.5
+                dy = (y - 15.5) / 11.5
+                if dx * dx + dy * dy > 1.05:
+                    a = 0
+                elif y > 21:
+                    r, g, b = mix(acc, mid, 0.4)
+                elif y < 10:
+                    r, g, b = (255, 255, 255)
+                else:
+                    r, g, b = acc_l
+
+            elif pat == "cosmic":
+                r, g, b = shade(mid, 0.35)
+                if hv % 43 == 0:
+                    r, g, b = (255, 255, 255)
+                elif hv % 29 == 0:
+                    r, g, b = acc_l
+                elif hv % 19 == 0:
+                    r, g, b = acc
+
+            elif pat == "gear":
+                if x < 2 or y < 2 or x >= 30 or y >= 30:
+                    r, g, b = dark
+                else:
+                    dx, dy = x - 15.5, y - 15.5
+                    d2 = dx * dx + dy * dy
+                    if 16 <= d2 <= 25:
+                        r, g, b = dark
+                    elif 25 < d2 <= 95:
+                        r, g, b = acc
+                    elif 95 < d2 <= 140 and ((x // 4 + y // 4) % 2 == 0):
+                        r, g, b = acc_l
+                    elif d2 < 16:
+                        r, g, b = light
+
+            c.set(x, y, r, g, b, a)
+    return c
+
+
+def draw_special(kind, seed):
+    # 20 Core Signature LiteDirt Topian Blocks
+    if kind == "bedrock":
+        return draw_pattern("cobble", (38, 40, 50), (18, 19, 24), seed)
+    if kind == "world_lock":
+        return draw_pattern("lock", (235, 188, 32), (255, 232, 102), seed)
+    if kind == "diamond_lock":
+        return draw_pattern("lock", (62, 198, 255), (188, 242, 255), seed)
+    if kind == "emerald_lock":
+        return draw_pattern("lock", (38, 198, 98), (156, 255, 192), seed)
+    if kind == "ruby_lock":
+        return draw_pattern("lock", (218, 38, 86), (255, 162, 192), seed)
+    if kind == "spawn_gate":
+        return draw_pattern("door", (238, 242, 248), (102, 204, 255), seed)
+    if kind == "admin_portal":
+        return draw_pattern("door", (42, 20, 68), (204, 102, 255), seed)
+    if kind == "rainbow_prism":
+        c = Canvas32()
+        cols = [(255,80,80),(255,170,60),(255,240,80),(90,230,110),(80,200,255),(180,100,255)]
+        for y in range(SIZE):
+            for x in range(SIZE):
+                col = cols[((x + y) // 5) % len(cols)]
+                if x in (0, 31) or y in (0, 31):
+                    col = (255, 255, 255)
+                c.set(x, y, *col)
+        return c
+    if kind == "gem_vault":
+        return draw_pattern("chest", (44, 128, 198), (120, 242, 255), seed)
+    if kind == "trade_counter":
+        return draw_pattern("plank", (168, 112, 58), (255, 212, 64), seed)
+    if kind == "vending":
+        return draw_pattern("neon", (32, 48, 76), (82, 238, 148), se
