@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>GrowLiteDirt</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <canvas id="game" aria-label="GrowLiteDirt world"></canvas>
+
+  <div id="toolbar" class="toolbar">
+    <button class="block" data-block="1" title="Tanah">🟫</button>
+    <button class="block" data-block="2" title="Rumput">🟩</button>
+    <button class="block" data-block="3" title="Batu">⬜</button>
+    <button class="block" data-block="4" title="Kayu">🪵</button>
+    <button class="block" data-block="5" title="Kristal">💎</button>
+  </div>
+
+  <div id="chatBox" class="chat-box">
+    <div id="messages"></div>
+    <form id="chatForm">
+      <input id="chatInput" maxlength="200" placeholder="Ketik pesan..." autocomplete="off">
+    </form>
+  </div>
+
+  <div id="namePanel" class="name-panel">
+    <input id="nameInput" maxlength="16" placeholder="Nama pemain">
+  </div>
+
+  <div class="mobile-controls" aria-label="Kontrol pemain">
+    <button id="left">◀</button>
+    <button id="right">▶</button>
+    <button id="jump">▲</button>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/game.js"></script>
+</body>
+</html>
