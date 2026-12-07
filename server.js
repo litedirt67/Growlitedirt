@@ -12,7 +12,6 @@ const PORT = process.env.PORT || 3000;
 const WORLD_FILE = path.join(__dirname, "world.json");
 const WIDTH = 100;
 const HEIGHT = 60;
-const TILE = 32;
 
 app.use(express.static(path.join(__dirname, "public")));
 
@@ -32,18 +31,26 @@ function generateWorld() {
   return world;
 }
 
+function isValidWorld(value) {
+  return Array.isArray(value)
+    && value.length === HEIGHT
+    && value.every(row => Array.isArray(row)
+      && row.length === WIDTH
+      && row.every(block => Number.isInteger(block) && block >= 0 && block <= 5));
+}
+
 let world;
 try {
-  world = JSON.parse(fs.readFileSync(WORLD_FILE, "utf8"));
-  if (!Array.isArray(world) || world.length !== HEIGHT) throw new Error("Invalid world");
+  const loadedWorld = JSON.parse(fs.readFileSync(WORLD_FILE, "utf8"));
+  world = isValidWorld(loadedWorld) ? loadedWorld : generateWorld();
 } catch {
   world = generateWorld();
 }
 
 function saveWorld() {
-  fs.writeFile(WORLD_FILE, JSON.stringify(world), "error => {
-  if (error) console.error("World save failed:", error);
-});
+  fs.writeFile(WORLD_FILE, JSON.stringify(world), error => {
+    if (error) console.error("World save failed:", error);
+  });
 }
 
 const players = new Map();
@@ -71,8 +78,8 @@ io.on("connection", socket => {
 
   socket.on("move", input => {
     if (!input || typeof input !== "object") return;
-    player.x = Number.isFinite(input.x) ? input.x : player.x;
-    player.y = Number.isFinite(input.y) ? input.y : player.y;
+    player.x = Number.isFinite(input.x) ? Math.max(0, Math.min(WIDTH * 32 - 32, input.x)) : player.x;
+    player.y = Number.isFinite(input.y) ? Math.max(0, Math.min(HEIGHT * 32 - 50, input.y)) : player.y;
     player.vx = Number.isFinite(input.vx) ? input.vx : 0;
     player.vy = Number.isFinite(input.vy) ? input.vy : 0;
     socket.broadcast.emit("playerUpdate", player);
@@ -102,8 +109,8 @@ io.on("connection", socket => {
 
 setInterval(saveWorld, 5000);
 
-server.listen(PORT, () => {
-  console.log(`GrowLiteDirt running at http://localhost:${PORT}`);
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`GrowLiteDirt running on port ${PORT}`);
 });
 
 process.on("SIGINT", () => {
