@@ -3,18 +3,20 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#101a27">
   <title>GrowLiteDirt</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <canvas id="game" aria-label="GrowLiteDirt world"></canvas>
+  <canvas id="game" aria-label="Dunia GrowLiteDirt"></canvas>
 
-  <div id="toolbar" class="toolbar">
-    <button class="block" data-block="1" title="Tanah">🟫</button>
-    <button class="block" data-block="2" title="Rumput">🟩</button>
-    <button class="block" data-block="3" title="Batu">⬜</button>
-    <button class="block" data-block="4" title="Kayu">🪵</button>
-    <button class="block" data-block="5" title="Kristal">💎</button>
+  <div id="toolbar" class="toolbar" aria-label="Pilih blok">
+    <button class="block" data-block="1" title="Tanah" aria-label="Pilih blok tanah"><canvas class="block-preview" width="32" height="32"></canvas></button>
+    <button class="block" data-block="2" title="Rumput" aria-label="Pilih blok rumput"><canvas class="block-preview" width="32" height="32"></canvas></button>
+    <button class="block" data-block="3" title="Batu" aria-label="Pilih blok batu"><canvas class="block-preview" width="32" height="32"></canvas></button>
+    <button class="block" data-block="4" title="Kayu" aria-label="Pilih blok kayu"><canvas class="block-preview" width="32" height="32"></canvas></button>
+    <button class="block" data-block="5" title="Kristal" aria-label="Pilih blok kristal"><canvas class="block-preview" width="32" height="32"></canvas></button>
+    <div id="selectedName" class="selected-name">TANAH</div>
   </div>
 
   <div id="chatBox" class="chat-box">
@@ -25,13 +27,14 @@
   </div>
 
   <div id="namePanel" class="name-panel">
-    <input id="nameInput" maxlength="16" placeholder="Nama pemain">
+    <span class="panel-label">PEMAIN</span>
+    <input id="nameInput" maxlength="16" placeholder="Nama pemain" aria-label="Nama pemain">
   </div>
 
   <div class="mobile-controls" aria-label="Kontrol pemain">
-    <button id="left">◀</button>
-    <button id="right">▶</button>
-    <button id="jump">▲</button>
+    <button id="left" aria-label="Bergerak ke kiri">KIRI</button>
+    <button id="right" aria-label="Bergerak ke kanan">KANAN</button>
+    <button id="jump" aria-label="Lompat">LOMPAT</button>
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
