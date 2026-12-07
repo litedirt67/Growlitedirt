@@ -15,6 +15,9 @@ const HEIGHT = 60;
 
 app.use(express.static(path.join(__dirname, "public")));
 
+const DEVELOPERS = new Set((process.env.DEVELOPERS || "").split(",").map(value => value.trim()).filter(Boolean));
+const MODERATORS = new Set((process.env.MODERATORS || "").split(",").map(value => value.trim()).filter(Boolean));
+
 function generateWorld() {
   const world = [];
   for (let y = 0; y < HEIGHT; y++) {
@@ -32,10 +35,8 @@ function generateWorld() {
 }
 
 function isValidWorld(value) {
-  return Array.isArray(value)
-    && value.length === HEIGHT
-    && value.every(row => Array.isArray(row)
-      && row.length === WIDTH
+  return Array.isArray(value) && value.length === HEIGHT
+    && value.every(row => Array.isArray(row) && row.length === WIDTH
       && row.every(block => Number.isInteger(block) && block >= 0 && block <= 5));
 }
 
@@ -55,9 +56,28 @@ function saveWorld() {
 
 const players = new Map();
 
+function resolveRole(identity) {
+  if (DEVELOPERS.has(identity)) return "dev";
+  if (MODERATORS.has(identity)) return "mod";
+  return "player";
+}
+
+function sanitizeName(value, fallback) {
+  if (typeof value !== "string") return fallback;
+  return value.trim().replace(/[<>]/g, "").slice(0, 16) || fallback;
+}
+
+function findPlayerByName(name) {
+  const normalized = name.toLowerCase();
+  return [...players.values()].find(player => player.name.toLowerCase() === normalized);
+}
+
 io.on("connection", socket => {
+  const identity = (socket.handshake.auth && socket.handshake.auth.identity) || socket.handshake.address;
   const player = {
     id: socket.id,
+    identity,
+    role: resolveRole(identity),
     name: `Grower${Math.floor(1000 + Math.random() * 9000)}`,
     x: 160,
     y: 120,
@@ -71,8 +91,7 @@ io.on("connection", socket => {
   socket.broadcast.emit("playerJoin", player);
 
   socket.on("setName", name => {
-    if (typeof name !== "string") return;
-    player.name = name.trim().slice(0, 16) || player.name;
+    player.name = sanitizeName(name, player.name);
     io.emit("playerUpdate", player);
   });
 
@@ -96,9 +115,81 @@ io.on("connection", socket => {
 
   socket.on("chat", message => {
     if (typeof message !== "string") return;
-    const text = message.trim().slice(0, 200);
+    const text = message.trim().replace(/[<>]/g, "").slice(0, 200);
     if (!text) return;
-    io.emit("chat", { name: player.name, text, time: Date.now() });
+    io.emit("chat", { name: player.name, role: player.role, text, channel: "global", time: Date.now() });
+  });
+
+  socket.on("command", rawCommand => {
+    if (typeof rawCommand !== "string") return;
+    const parts = rawCommand.trim().split(/\s+/);
+    const command = (parts.shift() || "").toLowerCase().replace(/^\//, "");
+
+    if (command === "help") {
+      const available = player.role === "dev"
+        ? ["/help", "/who", "/me <pesan>", "/kick <nama>", "/clearchat", "/resetworld", "/setrole <nama> player|mod|dev"]
+        : player.role === "mod"
+          ? ["/help", "/who", "/me <pesan>", "/kick <nama>", "/clearchat"]
+          : ["/help", "/who", "/me <pesan>"];
+      socket.emit("commandResult", { ok: true, text: available.join("  |  ") });
+      return;
+    }
+
+    if (command === "who") {
+      socket.emit("commandResult", { ok: true, text: `${players.size} pemain online` });
+      return;
+    }
+
+    if (command === "me") {
+      const text = parts.join(" ").slice(0, 200);
+      if (text) io.emit("chat", { name: player.name, role: player.role, text: `* ${text}`, channel: "global", time: Date.now() });
+      return;
+    }
+
+    if (player.role === "mod" || player.role === "dev") {
+      if (command === "kick") {
+        const target = findPlayerByName(parts.join(" "));
+        if (!target) return socket.emit("commandResult", { ok: false, text: "Pemain tidak ditemukan" });
+        const targetSocket = io.sockets.sockets.get(target.id);
+        targetSocket?.emit("kicked", { by: player.name, reason: "Dikeluarkan oleh moderator" });
+        targetSocket?.disconnect(true);
+        io.emit("system", { text: `${target.name} dikeluarkan oleh ${player.name}` });
+        return;
+      }
+
+      if (command === "clearchat") {
+        io.emit("clearChat");
+        io.emit("system", { text: `Global chat dibersihkan oleh ${player.name}` });
+        return;
+      }
+    }
+
+    if (player.role === "dev") {
+      if (command === "resetworld") {
+        world = generateWorld();
+        io.emit("worldReset", world);
+        saveWorld();
+        io.emit("system", { text: `Dunia di-reset oleh ${player.name}` });
+        return;
+      }
+
+      if (command === "setrole") {
+        const targetName = parts.shift();
+        const role = parts.shift();
+        const target = findPlayerByName(targetName || "");
+        if (!target || !["player", "mod", "dev"].includes(role)) {
+          return socket.emit("commandResult", { ok: false, text: "Gunakan: /setrole <nama> player|mod|dev" });
+        }
+        target.role = role;
+        io.emit("playerUpdate", target);
+        if (role === "mod") MODERATORS.add(target.identity);
+        if (role === "dev") DEVELOPERS.add(target.identity);
+        socket.emit("commandResult", { ok: true, text: `${target.name} sekarang berperan sebagai ${role}` });
+        return;
+      }
+    }
+
+    socket.emit("commandResult", { ok: false, text: "Perintah tidak dikenali atau tidak memiliki izin" });
   });
 
   socket.on("disconnect", () => {
@@ -108,10 +199,7 @@ io.on("connection", socket => {
 });
 
 setInterval(saveWorld, 5000);
-
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`GrowLiteDirt running on port ${PORT}`);
-});
+server.listen(PORT, "0.0.0.0", () => console.log(`GrowLiteDirt running on port ${PORT}`));
 
 process.on("SIGINT", () => {
   saveWorld();
